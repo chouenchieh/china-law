@@ -84,18 +84,67 @@
 | `laws/法律解释/` | 全国人大常委会法律解释 | 25 |
 | `laws/修正案/` | 法律修正案 | 12 |
 
-**索引文件:** `laws/law-index.json` — JSON数组，每部法律一条记录，含 title、group、status、effective_date、categories、file 等字段。
+#### 预建索引文件（`scripts/build_index.py` 生成）
 
-**使用方式:**
-1. 先用 `laws/law-index.json` 按标题关键词搜索，定位相关法律
-2. 根据 `file` 字段（相对路径，如 `法律/021e7d7684474107b8f3febbb1c4f8b5.md`）读取 `laws/` 目录中的法律全文
-3. 法律文件为 Markdown 格式，含 YAML frontmatter（id、title、status、effective_date）和正文
-4. 废止法律已排除，但新颁布的法律可能尚未收录 → 对于近期修订，通过北大法宝 MCP 交叉验证
+| 文件 | 说明 | 大小 |
+|------|------|------|
+| `laws/law-index.json` | 原始索引 — 2,190部法律元数据（title、group、status、effective_date、file） | ~1 MB |
+| `laws/provision-index.json` | **法条全文索引** — 77,809条法条全文，每条含 law_title、article_num、text、chapter、status、urls | ~39 MB |
+| `laws/currency-manifest.json` | **时效性清单** — 1,777部唯一法律按 base_name 分组，含版本历史、Tier分级、NPC官方URL | ~3 MB |
+| `laws/dependency-graph.json` | **法条依赖图谱** — 3,555个节点，6,911条引用边，记录每部法律引用/被引用关系 | ~1.5 MB |
 
-**⚠️ 本地库时效性:**
-- 本地法律库是静态快照。对于引用的法条，优先以北大法宝 MCP 返回的最新文本为准
-- 法律文件的 `status` 字段标注效力状态（有效/已修改/尚未生效/未知）
-- 引用本地文件时标注 `[本地法律库]`；与北大法宝交叉验证一致时标注 `[本地 + PKULaw 交叉验证]`
+**索引更新:** `python3 scripts/build_index.py`（法律库更新后重新运行）
+
+#### 检索流程（强制执行）
+
+**所有技能在查找和引用法条时，必须按以下流程执行：**
+
+```
+Step 1 ─ 本地全文本检索（全面性）
+    python3 scripts/search.py "关键词" --tier T1,T2,T3
+    或直接搜索 provision-index.json 的全文
+    → 77,809条法条中做全文本匹配，确保不漏
+
+Step 2 ─ 时效性分级判断（自动）
+    T1 核心法律 (88部): 每次查询必须通过 NPC URL 或 MCP 验证最新版
+    T2 近期法律 (212部): 近3年生效，信任索引，30天内验证一次即可
+    T3 稳定法律 (807部): 5年+未修订，信任索引，按需验证
+    T4 不确定 (670部): status="未知"/"已修改" 或 修改废止决定 → 必须验证
+
+Step 3 ─ 法条依赖链检查
+    python3 scripts/search.py --deps "法律名称"
+    → 当某部法律被修订时，自动标记所有引用它的下游法律需复核
+
+Step 4 ─ NPC 官方 URL 验证（时效性，替代搜索引擎）
+    每个法律文件 frontmatter 的 urls 字段指向 flk.npc.gov.cn（全国人大官网）
+    → 直接检查 URL 对应的官方页面，判断是否有新修订/废止
+    → 不要用百度/Google搜索替代官方URL验证
+
+Step 5 ─ 北大法宝 MCP 交叉验证
+    mcp__pkulaw-law-search__search_article + get_article
+    → 作为第二来源与本地索引交叉验证
+    → MCP返回结果与本地不一致时，以MCP为准并标注差异
+```
+
+#### 输出标注规范
+
+每条引用的法条必须标注来源和时效状态：
+
+| 标注 | 含义 |
+|------|------|
+| `[T1·NPC已验证]` | T1核心法律，已通过NPC官方URL确认现行有效 |
+| `[T2·索引]` | T2近期法律，索引标记有效，30天内已验证 |
+| `[T3·索引]` | T3稳定法律，索引标记有效 |
+| `[T4·待核实]` | T4不确定，尚未完成时效验证 |
+| `[PKULaw]` | 来自北大法宝 MCP 返回结果 |
+| `[本地+PKULaw·一致]` | 本地索引与MCP交叉验证一致 |
+| `[⚠️ 已发现修订]` | 本地标记有效但联网发现后续修订 — 审查者注意 |
+
+**引用前检查清单（每部法律）：**
+- [ ] 是否在 T1-T3 范围内？（是 → 可直接引用，否 → 先验证）
+- [ ] NPC URL 是否可访问？（是 → 记录验证日期，否 → 标记 `[T4·待核实]`）
+- [ ] 北大法宝 MCP 返回版本与本地是否一致？（一致 → `[本地+PKULaw·一致]`，不一致 → 以MCP为准）
+- [ ] 是否有下游依赖法律？（有 → 运行 `--deps` 检查，标记需复核的下游法律）
 
 ### 管辖识别
 
